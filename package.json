@@ -1,0 +1,32 @@
+{
+  "name": "beat-match",
+  "version": "2.0.0",
+  "private": true,
+  "description": "BEAT-Match - Sonic Social Ecosystem",
+  "workspaces": [
+    "packages/backend",
+    "packages/frontend",
+    "packages/yt-api",
+    "packages/mobile",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "start": "npm run start --workspaces --if-present",
+    "docs:check": "node scripts/docs-stale.js",
+    "docs:stale": "node scripts/docs-stale.js --json",
+    "docs:update": "node scripts/docs-update-endpoints.js && node scripts/docs-extract-env.js",
+    "docs:lint": "npx markdownlint docs/**/*.md --ignore docs/**/node_modules/** || true",
+    "docs:links": "markdown-link-check --config=.markdownlinkcheck.json docs/**/*.md || true"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "resolutions": {
+    "react-native": "0.74.0",
+    "@react-native/virtualized-lists/react-native": "0.74.0"
+  }
+}

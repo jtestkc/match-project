@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "BEAT-Match",
+    "slug": "beat-match",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "scheme": "beatmatch",
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.beatmatch.app",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.beatmatch.app",
+      "enableHermes": true
+    },
+    "splash": {
+      "backgroundColor": "#131313",
+      "resizeMode": "contain"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
+  }
+}

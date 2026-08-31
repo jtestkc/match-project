@@ -1,0 +1,36 @@
+{
+  "docsRoot": "docs",
+  "projectRoot": ".",
+  "freshnessDays": 7,
+  "codeToDocs": {
+    "packages/backend/src/routes.js": ["docs/api/rest-api.md"],
+    "packages/backend/src/handlers.js": ["docs/api/websocket.md"],
+    "packages/backend/src/wsServer.js": ["docs/api/websocket.md"],
+    "packages/backend/src/config.js": ["docs/development/env-vars.md"],
+    "packages/backend/src/db.js": ["docs/architecture/database.md"],
+    "packages/backend/src/sessionStore.js": ["docs/architecture/backend.md"],
+    "packages/backend/src/sparkEngine.js": ["docs/architecture/backend.md"],
+    "packages/backend/src/cognitive.js": ["docs/architecture/backend.md"],
+    "packages/backend/src/harmonicMatch.js": ["docs/architecture/backend.md"],
+    "packages/backend/src/logger.js": ["docs/deployment/monitoring.md"],
+    "packages/backend/src/middleware.js": ["docs/api/rest-api.md"],
+    "packages/backend/server.js": ["docs/architecture/backend.md"],
+    "packages/backend/src/routes.js": ["docs/api/rest-api.md"],
+    "packages/shared/src/types.ts": ["docs/api/websocket.md", "docs/architecture/frontend.md", "docs/architecture/backend.md"],
+    "packages/frontend/src/lib/api.ts": ["docs/api/rest-api.md"],
+    "packages/frontend/src/lib/session.ts": ["docs/api/websocket.md"],
+    "packages/frontend/src/app/(app)/player/webrtc.ts": ["docs/architecture/frontend.md"],
+    "packages/mobile/src/lib/ws.ts": ["docs/api/websocket.md", "docs/architecture/mobile.md"],
+    "packages/mobile/src/config.ts": ["docs/development/env-vars.md"],
+    "packages/yt-api/server.js": ["docs/api/rest-api.md", "docs/architecture/infrastructure.md"],
+    "packages/yt-api/server.js": ["docs/development/env-vars.md"],
+    "k8s/": ["docs/architecture/infrastructure.md", "docs/deployment/production.md"],
+    "terraform/": ["docs/architecture/infrastructure.md", "docs/deployment/production.md"],
+    ".github/workflows/": ["docs/deployment/production.md"]
+  },
+  "generatedDocs": [
+    "docs/api/rest-api.md",
+    "docs/development/env-vars.md",
+    "docs/architecture/database.md"
+  ]
+}

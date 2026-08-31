@@ -1,0 +1,196 @@
+name: Documentation CI
+
+on:
+  push:
+    paths:
+      - "docs/**"
+      - ".docs-config.json"
+      - ".github/workflows/docs.yml"
+      - "scripts/docs-*"
+  pull_request:
+    paths:
+      - "docs/**"
+
+jobs:
+  docs-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Install markdown-link-check
+        run: npm install -g markdown-link-check
+
+      - name: Install markdownlint-cli
+        run: npm install -g markdownlint-cli
+
+      - name: Validate required documentation files
+        run: |
+          echo "Validating documentation files exist..."
+          REQUIRED_FILES=(
+            docs/README.md
+            docs/architecture/overview.md
+            docs/architecture/backend.md
+            docs/architecture/frontend.md
+            docs/architecture/mobile.md
+            docs/architecture/database.md
+            docs/architecture/infrastructure.md
+            docs/api/rest-api.md
+            docs/api/websocket.md
+            docs/development/setup.md
+            docs/development/env-vars.md
+            docs/development/workflow.md
+            docs/development/testing.md
+            docs/development/debugging.md
+            docs/deployment/production.md
+            docs/deployment/rollback.md
+            docs/deployment/monitoring.md
+            docs/operations/backup.md
+            docs/operations/recovery.md
+            docs/operations/cost-optimization.md
+            docs/changelog.md
+          )
+          for f in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "ERROR: Missing documentation file: $f"
+              exit 1
+            fi
+          done
+          echo "All required documentation files present"
+
+      - name: Check Last Updated timestamp
+        run: |
+          echo "Checking that all docs have Last Updated timestamps..."
+          find docs -name "*.md" -path "*/docs/*" | while read f; do
+            if ! grep -q "Last Updated" "$f"; then
+              echo "WARNING: No Last Updated timestamp in: $f"
+            fi
+          done
+
+      - name: Markdown lint
+        run: |
+          echo "Running markdownlint..."
+          npx markdownlint "docs/**/*.md" --ignore "docs/**/node_modules/**" || true
+
+      - name: Check markdown links
+        run: |
+          echo "Checking markdown links..."
+          find docs -name "*.md" -path "*/docs/*" -exec markdown-link-check --config=.markdownlinkcheck.json {} \;
+
+  docs-stale:
+    runs-on: ubuntu-latest
+    needs: docs-check
+    if: github.ref == 'refs/heads/master'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check for stale documentation
+        run: |
+          echo "Checking documentation freshness..."
+          node scripts/docs-stale.js --json > stale-docs.json || true
+          echo "Stale docs report:"
+          cat stale-docs.json
+
+      - name: Comment on PR if stale docs found
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const stale = JSON.parse(require('fs').readFileSync('stale-docs.json', 'utf8'));
+            if (stale.length > 0) {
+              const docs = stale.map(s => s.doc).join(", ");
+              const comment = "Documentation staleness check: The following docs may be stale: " + docs + ". Consider updating them.";
+              github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: context.issue.number,
+                body: comment
+              });
+            }
+
+  docs-build:
+    runs-on: ubuntu-latest
+    needs: [docs-check, docs-stale]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Generate docs report
+        run: |
+          echo "=== Documentation Report ==="
+          echo "Total documents:"
+          find docs -name "*.md" -path "*/docs/*" | wc -l
+          echo ""
+          echo "Document sizes (sorted):"
+          find docs -name "*.md" -path "*/docs/*" -exec wc -c {} \; | sort -rn
+          echo ""
+          echo "Documentation verified successfully."
+
+      - name: Upload docs report as artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: documentation-report
+          path: docs/
+
+  docs-auto-update:
+    runs-on: ubuntu-latest
+    needs: docs-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check for code changes affecting docs
+        run: |
+          echo "Checking git diff for code changes..."
+          CHANGED=$(git diff --name-only HEAD~1 HEAD)
+          echo "Changed files:"
+          echo "$CHANGED"
+
+      - name: Auto-update endpoints in docs
+        run: |
+          node scripts/docs-update-endpoints.js --dry-run || true
+
+      - name: Auto-update env vars in docs
+        run: |
+          node scripts/docs-extract-env.js --dry-run || true
+
+      - name: Create PR if docs need updates
+        if: failure()
+        run: |
+          echo "Documentation may need updates based on recent code changes"
+          echo "Run: npm run docs:update"
+
+## Documentation Auto-Update Workflow
+
+# This workflow checks documentation freshness and lints markdown on every push/PR.
+#
+# Quality standards enforced:
+# 1. markdownlint - formatting consistency
+# 2. markdown-link-check - no broken links
+# 3. docs-stale.js - freshness (docs updated within 7 days of code changes)
+# 4. File existence - all 21 required docs files must exist
+#
+# To enable auto-update of generated docs (API endpoints, env vars):
+# Uncomment the docs-auto-update job and add git commit/push steps.

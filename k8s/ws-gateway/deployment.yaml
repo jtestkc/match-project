@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ws-gateway
+  namespace: beat-match
+  labels:
+    app: ws-gateway
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ws-gateway
+  template:
+    metadata:
+      labels:
+        app: ws-gateway
+      annotations:
+        rollme: "6"
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: ws-gateway
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: ws-gateway
+          image: 485153814294.dkr.ecr.ap-south-1.amazonaws.com/beat-match-ws-gateway:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 30080
+              name: http
+          env:
+            - name: REDIS_URL
+              value: "redis://redis.beat-match.svc.cluster.local:6379"
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "30080"
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: jwt-secret
+                  key: JWT_SECRET
+            - name: PGHOST
+              value: "postgres.beat-match.svc.cluster.local"
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: "beatmatch"
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_PASSWORD
+            - name: RATE_LIMIT_WINDOW_MS
+              value: "900000"
+            - name: RATE_LIMIT_UPLOAD
+              value: "10"
+            - name: RATE_LIMIT_API
+              value: "100"
+            - name: WS_RATE_LIMIT_MAX
+              value: "20"
+            - name: WS_RATE_LIMIT_WINDOW_MS
+              value: "60000"
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "200m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 30080
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 30080
+            initialDelaySeconds: 10
+            periodSeconds: 15

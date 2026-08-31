@@ -1,0 +1,166 @@
+name: Deploy to Existing EC2
+
+on:
+  push:
+    branches: [production]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: us-east-1
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    - name: Build Backend Docker Image
+      uses: docker/build-push-action@v5
+      with:
+        context: ./backend
+        load: true
+        tags: beat-match-backend:latest
+    
+    - name: Build Frontend Docker Image
+      uses: docker/build-push-action@v5
+      with:
+        context: ./frontend
+        load: true
+        build-args: |
+          NEXT_PUBLIC_API_URL=http://${{ secrets.EC2_HOST }}:3000
+        tags: beat-match-frontend:latest
+    
+    - name: Save Docker images to tar
+      run: |
+        docker save beat-match-backend:latest -o backend.tar
+        docker save beat-match-frontend:latest -o frontend.tar
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: docker-images
+        path: |
+          backend.tar
+          frontend.tar
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Download artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: docker-images
+        path: .
+
+    - name: List downloaded files
+      run: |
+        ls -la
+        pwd
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: us-east-1
+
+    - name: Copy backend to EC2
+      uses: appleboy/scp-action@v0.1.4
+      with:
+        host: ${{ secrets.EC2_HOST }}
+        username: ${{ secrets.EC2_USER }}
+        key: ${{ secrets.EC2_KEY }}
+        source: backend.tar
+        target: /home/ec2-user/
+        command_timeout: 10m
+
+    - name: Copy frontend to EC2
+      uses: appleboy/scp-action@v0.1.4
+      with:
+        host: ${{ secrets.EC2_HOST }}
+        username: ${{ secrets.EC2_USER }}
+        key: ${{ secrets.EC2_KEY }}
+        source: frontend.tar
+        target: /home/ec2-user/
+        command_timeout: 10m
+
+    - name: Deploy to EC2
+      uses: appleboy/ssh-action@v0.1.4
+      env:
+        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      with:
+        host: ${{ secrets.EC2_HOST }}
+        username: ${{ secrets.EC2_USER }}
+        key: ${{ secrets.EC2_KEY }}
+        envs: AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY
+        script: |
+          cd /home/ec2-user
+          
+          # Check files exist
+          ls -la *.tar
+          
+          # Export AWS credentials for docker-compose
+          export AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID
+          export AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY
+          
+          # Load docker images
+          docker load -i backend.tar
+          docker load -i frontend.tar
+          
+          # Force remove old containers
+          docker rm -f traphouse-frontend traphouse-backend traphouse-redis 2>/dev/null || true
+          
+          # Stop and remove old docker-compose services
+          docker-compose down 2>/dev/null || true
+          
+          # Create docker-compose.yml
+          cat > docker-compose.yml << 'EOF'
+          services:
+            frontend:
+              image: beat-match-frontend:latest
+              container_name: traphouse-frontend
+              restart: always
+              ports:
+                - "80:3000"
+            backend:
+              image: beat-match-backend:latest
+              container_name: traphouse-backend
+              restart: always
+              ports:
+                - "3000:3000"
+              environment:
+                - PORT=3000
+                - REDIS_HOST=redis
+                - REDIS_PORT=6379
+                - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+                - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+                - AWS_REGION=us-east-1
+                - S3_BUCKET_NAME=beat-match-music-uploads
+            redis:
+              image: redis:alpine
+              container_name: traphouse-redis
+              restart: always
+              ports:
+                - "6379:6379"
+          EOF
+          
+          docker-compose up -d
+          
+          # Show running containers
+          docker ps
+          
+          # Cleanup
+          rm -f *.tar
+          docker system prune -f

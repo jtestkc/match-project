@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ecr-refresh-sa
+  namespace: beat-match
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ecr-refresh-role
+  namespace: beat-match
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ecr-refresh-binding
+  namespace: beat-match
+subjects:
+  - kind: ServiceAccount
+    name: ecr-refresh-sa
+    namespace: beat-match
+roleRef:
+  kind: Role
+  name: ecr-refresh-role
+  apiGroup: rbac.authorization.k8s.io

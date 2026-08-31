@@ -1,0 +1,16 @@
+node_modules/
+.git/
+.gitignore
+*.log
+.DS_Store
+docs/
+terraform/
+.github/
+scripts/
+AGENTS.md
+DESIGN.md
+README.md
+docker-compose.yml
+netlify.toml
+render.yaml
+AI_AGENT_PROMPT.md

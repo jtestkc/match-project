@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yt-api
+  namespace: beat-match
+  labels:
+    app: yt-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: yt-api
+  template:
+    metadata:
+      labels:
+        app: yt-api
+      annotations:
+        rollme: "3"
+    spec:
+      containers:
+        - name: yt-api
+          image: 485153814294.dkr.ecr.ap-south-1.amazonaws.com/beat-match-yt-api:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 4000
+              name: http
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "4000"
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "200m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 4000
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 4000
+            initialDelaySeconds: 10
+            periodSeconds: 15

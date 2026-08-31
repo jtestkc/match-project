@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runner
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: runner-creds
+  namespace: actions-runner
+type: Opaque
+stringData:
+  ACCESS_TOKEN: "" # set via kubectl edit secret runner-creds -n actions-runner
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: github-runner
+  namespace: actions-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: github-runner-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: github-runner
+    namespace: actions-runner
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: github-runner
+  namespace: actions-runner
+  labels: { app: github-runner }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: github-runner }
+  template:
+    metadata:
+      labels: { app: github-runner }
+    spec:
+      serviceAccountName: github-runner
+      containers:
+        - name: runner
+          image: myoung34/github-runner:latest
+          env:
+            - name: REPO_URL
+              value: "https://github.com/jtestkc/BEAT-Match"
+            - name: RUNNER_NAME_PREFIX
+              value: "k3s"
+            - name: LABELS
+              value: "k3s"
+            - name: RUNNER_WORKDIR
+              value: "/tmp/runner/work"
+            - name: ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: runner-creds
+                  key: ACCESS_TOKEN
+            - name: RUNNER_SCOPE
+              value: "repo"
+            - name: EPHEMERAL
+              value: "1"
+            - name: DISABLE_AUTO_UPDATE
+              value: "1"
+          resources:
+            requests: { memory: "256Mi", cpu: "200m" }
+            limits: { memory: "4Gi", cpu: "2" }
+          volumeMounts:
+            - name: docker-socket
+              mountPath: /var/run/docker.sock
+            - name: workdir
+              mountPath: /tmp/runner/work
+            - name: runner-data
+              mountPath: /runner
+      volumes:
+        - name: docker-socket
+          hostPath:
+            path: /var/run/docker.sock
+        - name: workdir
+          emptyDir: {}
+        - name: runner-data
+          emptyDir: {}

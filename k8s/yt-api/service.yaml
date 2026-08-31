@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: yt-api
+  namespace: beat-match
+  labels:
+    app: yt-api
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 4000
+      name: http
+  selector:
+    app: yt-api

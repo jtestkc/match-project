@@ -1,0 +1,37 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ecr-refresh
+  namespace: beat-match
+spec:
+  schedule: "0 */10 * * *"
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          serviceAccountName: ecr-refresh-sa
+          containers:
+            - name: ecr-refresh
+              image: amazon/aws-cli:latest
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -e
+                  KUBE_VERSION=$(curl -sL https://dl.k8s.io/release/stable.txt)
+                  curl -sLO "https://dl.k8s.io/release/${KUBE_VERSION}/bin/linux/arm64/kubectl"
+                  chmod +x kubectl
+                  mv kubectl /usr/local/bin/kubectl
+
+                  ACCOUNT_ID="485153814294"
+                  REGION="ap-south-1"
+                  TOKEN=$(aws ecr get-login-password --region $REGION)
+
+                  AUTH=$(printf "AWS:%s" "$TOKEN" | base64 -w0)
+                  DOCKER_CFG=$(printf '{"auths":{"%s.dkr.ecr.%s.amazonaws.com":{"auth":"%s"}}}' "$ACCOUNT_ID" "$REGION" "$AUTH")
+                  B64_CFG=$(printf "%s" "$DOCKER_CFG" | base64 -w0)
+
+                  kubectl patch secret ecr-credentials -n beat-match \
+                    -p "{\"data\":{\".dockerconfigjson\":\"${B64_CFG}\"}}" --type=merge
+          restartPolicy: OnFailure

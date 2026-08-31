@@ -1,0 +1,159 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPO: 485153814294.dkr.ecr.ap-south-1.amazonaws.com
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Frontend build
+        env:
+          NEXT_PUBLIC_API_URL: https://d1dbep2flte1d0.cloudfront.net
+        run: |
+          npm ci
+          npm run -w @beat-match/frontend build
+
+      - name: Sync frontend to S3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          aws configure set region $AWS_REGION
+          aws s3 sync packages/frontend/out s3://beat-match-frontend-485153814294 --delete --exclude "apk/*" --cache-control "public, max-age=0, s-maxage=86400"
+
+      - name: Invalidate CloudFront
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          aws configure set region $AWS_REGION
+          aws cloudfront create-invalidation --distribution-id EFRNPIXP0E2HW --paths "/*"
+
+      - name: Login to ECR
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          aws configure set region $AWS_REGION
+          aws ecr get-login-password | docker login --username AWS --password-stdin $ECR_REPO
+
+      - name: Set up QEMU (arm64)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push ws-gateway (arm64)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: packages/backend/Dockerfile
+          platforms: linux/arm64
+          push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          tags: |
+            ${{ env.ECR_REPO }}/beat-match-ws-gateway:latest
+            ${{ env.ECR_REPO }}/beat-match-ws-gateway:${{ github.sha }}
+
+      - name: Build & push yt-api (arm64)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: packages/yt-api/Dockerfile
+          platforms: linux/arm64
+          push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          tags: |
+            ${{ env.ECR_REPO }}/beat-match-yt-api:latest
+            ${{ env.ECR_REPO }}/beat-match-yt-api:${{ github.sha }}
+
+      - name: Apply manifests via SSM
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          aws configure set region $AWS_REGION
+          if [ -z "${JWT_SECRET:-}" ]; then
+            echo "::error::JWT_SECRET missing from GitHub secrets. Aborting before apply."
+            exit 1
+          fi
+          INSTANCE_ID=$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=beat-match-master" \
+            --query "Reservations[].Instances[].InstanceId" \
+            --output text --region $AWS_REGION)
+          if [ -z "$INSTANCE_ID" ]; then
+            echo "::error::Could not find beat-match-master instance"
+            exit 1
+          fi
+          echo "=== Master instance: $INSTANCE_ID ==="
+          jq -n \
+            --arg jwt "$JWT_SECRET" \
+            --arg token "$GH_TOKEN" \
+            '{commands: [
+              "set -eu",
+              "echo === cloning repo ===",
+              "REPO_DIR=$(mktemp -d)",
+              ("git clone --depth 1 --branch main https://x-access-token:" + $token + "@github.com/jtestkc/BEAT-Match.git $REPO_DIR"),
+              "cd $REPO_DIR",
+              "echo === provisioning jwt-secret ===",
+              ("sudo kubectl create secret generic jwt-secret --from-literal=JWT_SECRET=\u0027" + $jwt + "\u0027 --namespace beat-match --dry-run=client -o yaml | sudo kubectl apply -f -"),
+              "echo === applying manifests ===",
+              "sudo kubectl apply -f k8s/postgres/secret.yaml -n beat-match",
+              "sudo kubectl apply -f k8s/postgres/service.yaml -n beat-match",
+              "sudo kubectl apply -f k8s/postgres/statefulset.yaml -n beat-match",
+              "sudo kubectl apply -f k8s/ws-gateway/deployment.yaml -n beat-match",
+              "sudo kubectl apply -f k8s/yt-api/deployment.yaml -n beat-match",
+              "echo === rolling ws-gateway ===",
+              "sudo kubectl rollout restart deployment/ws-gateway -n beat-match",
+              "sudo kubectl rollout status deployment/ws-gateway -n beat-match --watch --timeout=120s",
+              "echo === rolling yt-api ===",
+              "sudo kubectl rollout restart deployment/yt-api -n beat-match",
+              "sudo kubectl rollout status deployment/yt-api -n beat-match --watch --timeout=120s",
+              "echo === deploy OK ==="
+            ]}' > /tmp/ssm-params.json
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --parameters file:///tmp/ssm-params.json \
+            --region $AWS_REGION \
+            --output json | jq -r '.Command.CommandId')
+          echo "SSM Command ID: $CMD_ID"
+          for i in $(seq 1 30); do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id "$INSTANCE_ID" \
+              --region $AWS_REGION \
+              --query Status \
+              --output text 2>/dev/null || echo "Pending")
+            echo "SSM command status: $STATUS (attempt $i)"
+            if [ "$STATUS" = "Success" ]; then
+              aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" --region $AWS_REGION --query StandardOutputContent --output text
+              echo "=== deploy OK ==="
+              break
+            fi
+            if [ "$STATUS" = "Failed" ] || [ "$STATUS" = "TimedOut" ] || [ "$STATUS" = "Cancelled" ]; then
+              echo "::error::SSM command $STATUS"
+              aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" --region $AWS_REGION --query StandardErrorContent --output text
+              exit 1
+            fi
+            sleep 10
+          done

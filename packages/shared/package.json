@@ -1,0 +1,13 @@
+{
+  "name": "@beat-match/shared",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Shared types and utilities for BEAT-Match",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "echo 'No tests yet'"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

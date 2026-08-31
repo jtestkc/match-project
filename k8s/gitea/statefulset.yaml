@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gitea
+  namespace: beat-match
+spec:
+  serviceName: gitea
+  replicas: 1
+  selector:
+    matchLabels: { app: gitea }
+  template:
+    metadata:
+      labels: { app: gitea }
+    spec:
+      containers:
+        - name: gitea
+          image: gitea/gitea:1.22
+          ports:
+            - containerPort: 3000
+              name: http
+            - containerPort: 22
+              name: ssh
+          env:
+            - name: GITEA__security__INSTALL_LOCK
+              value: "true"
+            - name: GITEA__server__DOMAIN
+              value: "gitea.beat-match.svc.cluster.local"
+            - name: GITEA__server__ROOT_URL
+              value: "http://gitea.beat-match.svc.cluster.local:3000"
+            - name: GITEA__database__DB_TYPE
+              value: "sqlite3"
+            - name: GITEA__admin__INIT_ADMIN_USER
+              value: "wp-bot"
+            - name: GITEA__admin__INIT_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: gitea-admin
+                  key: password
+            - name: GITEA__admin__INIT_ADMIN_EMAIL
+              value: "bot@beat-match.local"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests: { memory: "64Mi", cpu: "50m" }
+          livenessProbe:
+            httpGet: { path: /api/healthz, port: 3000 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /api/healthz, port: 3000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: local-path

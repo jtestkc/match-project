@@ -1,0 +1,174 @@
+name: Production Pipeline (Fresh Deploy)
+
+on:
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      EC2_IP: ${{ steps.get_ip.outputs.EC2_IP }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        working-directory: ./terraform
+        run: terraform init
+
+      - name: Terraform Apply
+        working-directory: ./terraform
+        run: |
+          terraform apply -auto-approve \
+            -var="public_key=${{ secrets.PUBLIC_KEY }}" \
+            -var="github_token=${{ secrets.GH_PACKAGE_TOKEN }}"
+
+      - name: Get EC2 IP from Terraform output
+        id: get_ip
+        working-directory: ./terraform
+        run: |
+          IP_RESULT=$(terraform output -raw ec2_public_ip)
+          echo "EC2_IP=$IP_RESULT" >> $GITHUB_OUTPUT
+          echo "Deployed EC2 IP: $IP_RESULT"
+
+  update-secret:
+    needs: terraform
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Update EC2_HOST secret
+        env:
+          EC2_IP: ${{ needs.terraform.outputs.EC2_IP }}
+          GH_TOKEN: ${{ secrets.GH_PACKAGE_TOKEN }}
+        run: |
+          echo "Updating EC2_HOST secret with IP: $EC2_IP"
+          gh secret set EC2_HOST --body "$EC2_IP"
+
+  build-and-push:
+    needs: terraform
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Lowercase Repo Name
+        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GH_PACKAGE_TOKEN }}
+
+      - name: Build and push Backend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/backend:latest
+
+      - name: Build and push Frontend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          push: true
+          build-args: |
+            NEXT_PUBLIC_API_URL=http://${{ needs.terraform.outputs.EC2_IP }}:3000
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/frontend:latest
+
+  deploy:
+    needs: [terraform, build-and-push]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to EC2
+        uses: appleboy/ssh-action@v0.1.4
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          GH_TOKEN: ${{ secrets.GH_PACKAGE_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+        with:
+          host: ${{ needs.terraform.outputs.EC2_IP }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_KEY }}
+          envs: AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,GH_TOKEN,GH_ACTOR
+          script: |
+            sudo mkdir -p /home/ec2-user/traphouse
+            sudo chown -R ec2-user:ec2-user /home/ec2-user/traphouse
+            cd /home/ec2-user/traphouse
+
+            # Create docker-compose.yml
+            cat > docker-compose.yml << 'EOF'
+            services:
+              frontend:
+                image: ghcr.io/jtestkc/beat-match/frontend:latest
+                container_name: traphouse-frontend
+                restart: always
+                ports:
+                  - "80:3000"
+                depends_on:
+                  - backend
+
+              backend:
+                image: ghcr.io/jtestkc/beat-match/backend:latest
+                container_name: traphouse-backend
+                restart: always
+                ports:
+                  - "3000:3000"
+                environment:
+                  - PORT=3000
+                  - REDIS_HOST=redis
+                  - REDIS_PORT=6379
+                  - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+                  - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+                  - AWS_REGION=us-east-1
+                  - S3_BUCKET_NAME=beat-match-music-uploads
+                depends_on:
+                  - redis
+
+              redis:
+                image: redis:alpine
+                container_name: traphouse-redis
+                restart: always
+                ports:
+                  - "6379:6379"
+            EOF
+
+            # Login to ghcr.io
+            echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+
+            # Pull and recreate containers
+            docker-compose pull
+            docker-compose up -d --force-recreate
+
+            # Show running containers
+            docker ps

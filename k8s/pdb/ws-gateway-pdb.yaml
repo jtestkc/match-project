@@ -1,0 +1,10 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ws-gateway-pdb
+  namespace: beat-match
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: ws-gateway

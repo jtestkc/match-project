@@ -1,0 +1,38 @@
+name: Security Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: npm audit (backend)
+        run: cd backend && npm audit --audit-level=high || true
+
+      - name: npm audit (frontend)
+        run: cd frontend && npm audit --audit-level=high || true
+
+      - name: Check NEXT_PUBLIC_API_URL exists
+        run: |
+          if [ -z "${{ secrets.NEXT_PUBLIC_API_URL }}" ]; then
+            echo "WARNING: NEXT_PUBLIC_API_URL not set in secrets — frontend build will use fallback"
+            exit 0
+          fi
+          echo "NEXT_PUBLIC_API_URL is set"

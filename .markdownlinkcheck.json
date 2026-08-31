@@ -1,0 +1,15 @@
+{
+  "ignorePatterns": [
+    { "pattern": "https://github.com/jtestkc/BEAT-Match" }
+  ],
+  "httpHeaders": [
+    {
+      "url": "https://github.com",
+      "headers": [
+        ["User-Agent", "Mozilla/5.0"]
+      ]
+    }
+  ],
+  "quarantineLockTimeout": 150000,
+  "retryCount": 2
+}
